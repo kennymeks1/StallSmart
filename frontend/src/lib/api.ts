@@ -37,7 +37,7 @@
 
 import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5008/api";
+const API_URL = import.meta.env.VITE_API_URL;
 
 interface RetryConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
