@@ -25,11 +25,7 @@ app.use(helmet());
 
 app.use(
   cors({
-    origin: [
-      "http://localhost:5173",
-      "https://your-frontend.vercel.app",
-      "https://your-frontend.onrender.com",
-    ],
+    origin: ["http://localhost:5173", "https://stall-smart.vercel.app/"],
     credentials: true,
   }),
 );
