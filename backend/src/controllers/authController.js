@@ -89,6 +89,12 @@ export const login = async (req, res) => {
     return res.status(401).json({ message: "Invalid email or password" });
   }
 
+  if (!user.isActive) {
+    return res.status(403).json({
+      message: "Your account has been deactivated. Contact your shop admin.",
+    });
+  }
+
   // Check if account is locked
   if (user.isLocked()) {
     const remaining = Math.ceil((user.lockUntil - Date.now()) / 60000);

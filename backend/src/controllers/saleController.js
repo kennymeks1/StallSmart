@@ -135,51 +135,168 @@ export const createSale = async (req, res) => {
   }
 };
 
+// Convert a YYYY-MM-DD date into midnight in Nigeria time (UTC+1)
+const getLagosDayStart = (dateString) => {
+  if (
+    typeof dateString !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(dateString)
+  ) {
+    return null;
+  }
+
+  const [year, month, day] = dateString.split("-").map(Number);
+
+  // Reject invalid calendar dates such as February 30
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    calendarDate.getUTCFullYear() !== year ||
+    calendarDate.getUTCMonth() !== month - 1 ||
+    calendarDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return new Date(`${dateString}T00:00:00.000+01:00`);
+};
+
+const getLagosTodayString = () => {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Lagos",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === "year").value;
+  const month = parts.find((part) => part.type === "month").value;
+  const day = parts.find((part) => part.type === "day").value;
+
+  return `${year}-${month}-${day}`;
+};
+
 //  Get sales for the shop
 // @route   GET /api/sales
 // @access  Private
+
 export const getSales = async (req, res) => {
   const shopId = getShopId(req.user);
-  const { limit = 50, page = 1, startDate, endDate } = req.query;
+
+  const {
+    limit = 20,
+    page = 1,
+    startDate,
+    endDate,
+    paymentType,
+    soldBy,
+  } = req.query;
+
+  //Validate pagination
+  const pageNumber = Number(page);
+  const limitNumber = Number(limit);
+
+  if (
+    !Number.isInteger(pageNumber) ||
+    pageNumber < 1 ||
+    !Number.isInteger(limitNumber) ||
+    limitNumber < 1 ||
+    limitNumber > 100
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid page or limit value",
+    });
+  }
 
   const filter = { shopId };
 
-  if (startDate || endDate) {
-    filter.createdAt = {};
-    if (startDate) filter.createdAt.$gte = new Date(startDate);
+  //Filter by payment
+  if (paymentType) {
+    if (!["cash", "credit"].includes(paymentType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment type must be cash or credit",
+      });
+    }
 
-    // if (endDate) {
-    //   const end = new Date(endDate);
-    //   end.setHours(23, 59, 59, 999);
-    //   filter.createdAt.$lte = end;
-    // }
-    if (endDate) {
-      filter.createdAt.$lte = new Date(endDate);
+    filter.paymentType = paymentType;
+  }
+
+  //Filter by seller
+  if (soldBy) {
+    if (!mongoose.isValidObjectId(soldBy)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid seller ID",
+      });
+    }
+
+    filter.soldBy = soldBy;
+  }
+
+  //Filter by date range using Nigeria time
+  if (startDate || endDate) {
+    const start = startDate ? getLagosDayStart(startDate) : null;
+    const end = endDate ? getLagosDayStart(endDate) : null;
+
+    if ((startDate && !start) || (endDate && !end)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid date. Use YYYY-MM-DD format",
+      });
+    }
+
+    if (start && end && start > end) {
+      return res.status(400).json({
+        success: false,
+        message: "Start date cannot be after end date",
+      });
+    }
+
+    filter.createdAt = {};
+
+    if (start) {
+      filter.createdAt.$gte = start;
+    }
+
+    if (end) {
+      filter.createdAt.$lt = new Date(end.getTime() + 24 * 60 * 60 * 1000);
     }
   }
 
-  const sales = await Sale.find(filter)
-    .sort({ createdAt: -1 })
-    .limit(Number(limit))
-    .skip((Number(page) - 1) * Number(limit))
-    .populate("soldBy", "name role")
-    .populate("customer", "name phone");
+  //Fetch sales and total count
+  const [sales, totalSales] = await Promise.all([
+    Sale.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(limitNumber)
+      .skip((pageNumber - 1) * limitNumber)
+      .populate("soldBy", "name role")
+      .populate("customer", "name phone"),
 
-  res.json(sales);
+    Sale.countDocuments(filter),
+  ]);
+
+  res.json({
+    sales,
+    pagination: {
+      totalSales,
+      currentPage: pageNumber,
+      totalPages: Math.ceil(totalSales / limitNumber),
+      limit: limitNumber,
+    },
+  });
 };
 
-// Get dashboard + reports stats
-// @route   GET /api/sales/stats
-// @access  Private
-
+//
 export const getStats = async (req, res) => {
   try {
     const shopId = getShopId(req.user);
     const { startDate, endDate, period } = req.query;
 
     // 1. Today's sales (preserved for the Dashboard)
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    // const todayStart = new Date();
+    // todayStart.setHours(0, 0, 0, 0);
+    const todayStart = getLagosDayStart(getLagosTodayString());
 
     const todaySales = await Sale.find({
       shopId,
@@ -202,47 +319,39 @@ export const getStats = async (req, res) => {
       .reduce((sum, sale) => sum + sale.totalAmount, 0);
 
     // 2. Build the selected reporting period
+    // 2. Build the selected reporting period
     const periodFilter = { shopId };
 
     if (period !== "all") {
       if (startDate || endDate) {
-        periodFilter.createdAt = {};
+        const start = startDate ? getLagosDayStart(startDate) : null;
+        const end = endDate ? getLagosDayStart(endDate) : null;
 
-        if (startDate) {
-          const start = new Date(startDate);
-
-          if (Number.isNaN(start.getTime())) {
-            return res.status(400).json({
-              message: "Invalid start date",
-            });
-          }
-
-          periodFilter.createdAt.$gte = start;
+        if ((startDate && !start) || (endDate && !end)) {
+          return res.status(400).json({
+            message: "Invalid date. Use YYYY-MM-DD format",
+          });
         }
 
-        if (endDate) {
-          const end = new Date(endDate);
-
-          if (Number.isNaN(end.getTime())) {
-            return res.status(400).json({
-              message: "Invalid end date",
-            });
-          }
-
-          periodFilter.createdAt.$lte = end;
-        }
-
-        if (
-          periodFilter.createdAt.$gte &&
-          periodFilter.createdAt.$lte &&
-          periodFilter.createdAt.$gte > periodFilter.createdAt.$lte
-        ) {
+        if (start && end && start > end) {
           return res.status(400).json({
             message: "Start date cannot be after end date",
           });
         }
+
+        periodFilter.createdAt = {};
+
+        if (start) {
+          periodFilter.createdAt.$gte = start;
+        }
+
+        if (end) {
+          periodFilter.createdAt.$lt = new Date(
+            end.getTime() + 24 * 60 * 60 * 1000,
+          );
+        }
       } else {
-        // Default reporting period is today
+        // Default reporting period is today in Nigeria
         periodFilter.createdAt = { $gte: todayStart };
       }
     }

@@ -16,18 +16,29 @@ import cookieParser from "cookie-parser";
 
 dotenv.config();
 
-connectDB();
+// connectDB();
 
 const app = express();
 
 // Security
 app.use(helmet());
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || "http://localhost:5173",
+    origin: [
+      "http://localhost:5173",
+      "https://your-frontend.vercel.app",
+      "https://your-frontend.onrender.com",
+    ],
     credentials: true,
   }),
 );
+// app.use(
+//   cors({
+//     origin: process.env.CLIENT_URL || "http://localhost:5173",
+//     credentials: true,
+//   }),
+// );
 
 // Body parser
 app.use(express.json());
@@ -66,6 +77,19 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5008;
 
-app.listen(PORT, () => {
-  console.log(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
-});
+const startServer = async () => {
+  try {
+    await connectDB();
+
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(
+        `Server running in ${process.env.NODE_ENV} mode on port ${PORT}`,
+      );
+    });
+  } catch (error) {
+    console.error("Failed to start server:", error.message);
+    process.exit(1);
+  }
+};
+
+startServer();
