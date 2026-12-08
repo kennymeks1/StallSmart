@@ -1,13 +1,11 @@
 import { useState, useEffect } from "react";
 import {
-  BarChart3,
   TrendingUp,
   Package,
   Lock,
   Download,
   Crown,
   Users,
-  Wallet,
   ShoppingCart,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle } from "../components/ui/Card";
@@ -46,17 +44,6 @@ interface Stats {
   totalProducts: number;
   allTimeSalesByStaff: StaffPerformance[];
 }
-// interface Stats {
-//   todayTotal: number;
-//   todayCount: number;
-//   todayCash: number;
-//   todayCredit: number;
-//   totalCredit: number;
-//   lowStockCount: number;
-//   totalProducts: number;
-//   salesByStaff: StaffPerformance[];
-//   allTimeSalesByStaff: StaffPerformance[];
-// }
 
 export default function Reports() {
   const { isPremium } = useAuth();
@@ -73,29 +60,59 @@ export default function Reports() {
     "today" | "yesterday" | "7days" | "30days" | "all"
   >("today");
 
+  const getNigeriaDateString = (date: Date) => {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Africa/Lagos",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+
+    const year = parts.find((part) => part.type === "year")!.value;
+    const month = parts.find((part) => part.type === "month")!.value;
+    const day = parts.find((part) => part.type === "day")!.value;
+
+    return `${year}-${month}-${day}`;
+  };
+
+  const shiftDate = (dateString: string, days: number) => {
+    const date = new Date(`${dateString}T00:00:00.000Z`);
+
+    date.setUTCDate(date.getUTCDate() + days);
+
+    return date.toISOString().slice(0, 10);
+  };
+
   const getDateRange = () => {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const today = getNigeriaDateString(new Date());
+
     if (dateFilter === "today") {
-      return { startDate: today.toISOString(), endDate: now.toISOString() };
+      return { startDate: today, endDate: today };
     }
+
     if (dateFilter === "yesterday") {
-      const y = new Date(today);
-      y.setDate(y.getDate() - 1);
-      const yEnd = new Date(y);
-      yEnd.setHours(23, 59, 59, 999);
-      return { startDate: y.toISOString(), endDate: yEnd.toISOString() };
+      const yesterday = shiftDate(today, -1);
+
+      return {
+        startDate: yesterday,
+        endDate: yesterday,
+      };
     }
+
     if (dateFilter === "7days") {
-      const s = new Date(today);
-      s.setDate(s.getDate() - 6);
-      return { startDate: s.toISOString(), endDate: now.toISOString() };
+      return {
+        startDate: shiftDate(today, -6),
+        endDate: today,
+      };
     }
+
     if (dateFilter === "30days") {
-      const s = new Date(today);
-      s.setDate(s.getDate() - 29);
-      return { startDate: s.toISOString(), endDate: now.toISOString() };
+      return {
+        startDate: shiftDate(today, -29),
+        endDate: today,
+      };
     }
+
     return {};
   };
 
@@ -124,7 +141,7 @@ export default function Reports() {
         ]);
 
         setStats(statsRes.data);
-        setSales(salesRes.data);
+        setSales(salesRes.data.sales);
         setProducts(productsRes.data);
       } catch {
         toast.error("Failed to load reports");
@@ -265,7 +282,17 @@ export default function Reports() {
         <div>
           <h4 className="text-sm font-semibold text-slate-700 mb-3 flex items-center gap-2">
             <Users size={16} />
-            Sales by Team (Selected Period)
+            Sales by Team (
+            {dateFilter === "today"
+              ? "Today"
+              : dateFilter === "yesterday"
+                ? "Yesterday"
+                : dateFilter === "7days"
+                  ? "Last 7 Days"
+                  : dateFilter === "30days"
+                    ? "Last 30 Days"
+                    : "All Time"}
+            )
           </h4>
 
           {stats.periodSalesByStaff.length === 0 ? (
@@ -286,11 +313,15 @@ export default function Reports() {
                     <div>
                       <p className="text-sm font-medium text-slate-900">
                         {staff.name}
-                        {staff.role === "admin" && (
+
+                        <span className="ml-2 text-xs text-slate-400 capitalize">
+                          ({staff.role})
+                        </span>
+                        {/* {staff.role === "admin" && (
                           <span className="ml-2 text-xs text-slate-400">
                             (Owner)
                           </span>
-                        )}
+                        )} */}
                       </p>
                       <p className="text-xs text-slate-500">
                         {staff.transactions} sale
@@ -405,11 +436,14 @@ export default function Reports() {
                       <div>
                         <p className="text-sm font-medium text-slate-900">
                           {staff.name}
-                          {staff.role === "admin" && (
+                          <span className="ml-2 text-xs text-slate-400 capitalize">
+                            ({staff.role})
+                          </span>
+                          {/* {staff.role === "admin" && (
                             <span className="text-xs text-slate-400 ml-1">
                               (Owner)
                             </span>
-                          )}
+                          )} */}
                         </p>
                         <p className="text-xs text-slate-500">
                           {staff.transactions} transactions • Credit given:{" "}
@@ -465,7 +499,7 @@ export default function Reports() {
             </div>
           </Card>
 
-          {/* Slow Movers */}
+          {/* High Stock Items */}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -473,23 +507,29 @@ export default function Reports() {
                 High Stock Items
               </CardTitle>
             </CardHeader>
+
             <div className="space-y-3">
-              {products.filter((p) => p.stockQuantity > 20).length === 0 ? (
+              {products
+                .filter((product) => product.stockQuantity >= 30)
+                .sort((a, b) => b.stockQuantity - a.stockQuantity)
+                .slice(0, 4).length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  No slow movers detected
+                  No high stock items found.
                 </p>
               ) : (
                 products
-                  .filter((p) => p.stockQuantity > 15)
+                  .filter((product) => product.stockQuantity >= 30)
+                  .sort((a, b) => b.stockQuantity - a.stockQuantity)
                   .slice(0, 4)
-                  .map((p) => (
+                  .map((product) => (
                     <div
-                      key={p._id}
+                      key={product._id}
                       className="flex items-center justify-between"
                     >
-                      <p className="text-sm text-slate-900">{p.name}</p>
+                      <p className="text-sm text-slate-900">{product.name}</p>
+
                       <Badge variant="warning">
-                        {p.stockQuantity} in stock
+                        {product.stockQuantity} in stock
                       </Badge>
                     </div>
                   ))
